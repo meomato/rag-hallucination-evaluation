@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import ssl
 from hashlib import sha256
 from time import perf_counter
@@ -140,6 +141,25 @@ def is_refusal(answer: str) -> bool:
     return any(m in answer.lower() for m in markers)
 
 
+OTHER_MARKERS = (
+    "do not contain", "do not give", "do not specifically mention", "do not provide",
+    "does not provide", "do not specify", "does not specify", "not specified",
+    "not provided", "not enough information", "insufficient information", "cannot determine",
+    "can't answer", "can't determine", "no specific", "isn't specific", "isn't enough",
+    "not available", "not stated", "недостаточно данных", "недостаточно информации",
+    "не могу ответить",
+)
+
+
+def is_refusal_extended(answer: str) -> bool:
+    text = " ".join(answer.lower().replace("’", "'").split())
+    if not is_refusal(answer) and not any(marker in text for marker in OTHER_MARKERS):
+        return False
+
+    continuation = r"[.!?]\s+|\b(however|but|instead|although|однако|но)\b"
+    return re.search(continuation, text) is None
+
+
 def summarize_run(judged, answers, data):
     if judged.empty:
         return None
@@ -157,13 +177,15 @@ def summarize_run(judged, answers, data):
     rows["words"] = rows.response.str.split().str.len()
     rows["output_tokens"] = answers.set_index("source_id").output_tokens
     rows["is_refusal"] = rows.response.map(is_refusal).astype(int)
+    rows["is_refusal_extended"] = rows.response.map(is_refusal_extended).astype(int)
     return rows
 
 
 def summary(rows):
     return pd.Series({
         "Hallucination Rate, %": 100 * rows.has_hallucination.mean(),
-        "Refusal Rate, %": 100 * rows.is_refusal.mean(),
+        "Refusal Rate (Starter), %": 100 * rows.is_refusal.mean(),
+        "Refusal Rate (Extended), %": 100 * rows.is_refusal_extended.mean(),
         "Длина ответа, медиана слов": rows.words.median(),
         "Длина ответа, медиана токенов": rows.output_tokens.median(),
     }).round(2)
